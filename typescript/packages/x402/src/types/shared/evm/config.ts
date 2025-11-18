@@ -1,5 +1,6 @@
 import { Address } from "viem";
 import { Address as SolanaAddress } from "@solana/kit";
+// import { Address as StellarAddress } from "@stellar/stellar-sdk";
 
 export const config: Record<string, ChainConfig> = {
   "84532": {
@@ -30,6 +31,16 @@ export const config: Record<string, ChainConfig> = {
   // solana mainnet
   "101": {
     usdcAddress: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" as SolanaAddress,
+    usdcName: "USDC",
+  },
+  // stellar testnet
+  "1501": {
+    usdcAddress: "CBIELTK6YBZJU5UP2WWQEUCYKLPU6AUNZ2BQ4WWFEIE3USCIHMXQDAMA",
+    usdcName: "USDC",
+  },
+  // stellar mainnet
+  "1500": {
+    usdcAddress: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
     usdcName: "USDC",
   },
   "1328": {
@@ -75,6 +86,6 @@ export const config: Record<string, ChainConfig> = {
 };
 
 export type ChainConfig = {
-  usdcAddress: Address | SolanaAddress;
+  usdcAddress: Address | SolanaAddress | `C${string}`;
   usdcName: string;
 };

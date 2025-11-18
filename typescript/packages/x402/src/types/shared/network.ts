@@ -72,9 +72,13 @@ export const StellarNetworkToPassphrase = new Map<Network, string>([
   ["stellar", "Public Global Stellar Network ; September 2015"],
   ["stellar-testnet", "Test SDF Network ; September 2015"],
 ]);
+export const StellarNetworkToChainId = new Map<Network, number>([
+  ["stellar-testnet", 1501],
+  ["stellar", 1500],
+]);
 
 export const ChainIdToNetwork = Object.fromEntries(
-  [...SupportedEVMNetworks, ...SupportedSVMNetworks].map(network => [
+  [...SupportedEVMNetworks, ...SupportedSVMNetworks, ...SupportedStellarNetworks].map(network => [
     EvmNetworkToChainId.get(network),
     network,
   ]),
