@@ -5,11 +5,12 @@ import {
   PaymentRequirementsSchema,
   SupportedEVMNetworks,
   SupportedSVMNetworks,
+  SupportedStellarNetworks,
   VerifyResponse,
   createConnectedClient,
   createSigner,
 } from "x402/types";
-import { verify } from "x402/facilitator";
+import { SimpleClient, verify } from "x402/facilitator";
 
 type VerifyRequest = {
   paymentPayload: PaymentPayload;
@@ -30,7 +31,9 @@ export async function POST(req: Request) {
     ? createConnectedClient(body.paymentRequirements.network)
     : SupportedSVMNetworks.includes(network)
       ? await createSigner(network, process.env.SOLANA_PRIVATE_KEY)
-      : undefined;
+      : SupportedStellarNetworks.includes(network)
+        ? await createSigner(network, process.env.STELLAR_PRIVATE_KEY!)
+        : undefined;
 
   if (!client) {
     return Response.json(
@@ -79,7 +82,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const valid = await verify(client, paymentPayload, paymentRequirements);
+    const valid = await verify(client as SimpleClient, paymentPayload, paymentRequirements);
     return Response.json(valid);
   } catch (error) {
     console.error("Error verifying payment:", error);
