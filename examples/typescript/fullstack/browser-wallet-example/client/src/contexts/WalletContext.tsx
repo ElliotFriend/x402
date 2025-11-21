@@ -1,12 +1,42 @@
 import React, { createContext, useContext, useState, useCallback, useEffect } from 'react';
-import { createWalletClient, custom, type WalletClient } from 'viem';
+import { createWalletClient, custom } from 'viem';
 import { baseSepolia } from 'viem/chains';
 import type { Hex } from 'viem';
+import { isAllowed, isConnected, getAddress, requestAccess, getNetwork, setAllowed, WatchWalletChanges, signAuthEntry, signTransaction } from '@stellar/freighter-api';
+import type { Signer } from 'x402-axios';
+
+async function mySignAuthEntry(authEntry: string) {
+  const thing = await signAuthEntry(authEntry);
+  return {
+    signedAuthEntry: thing.signedAuthEntry!.toString('base64'),
+    signerAddress: thing.signerAddress,
+  }
+}
+
+interface ModError {
+  message: string,    // general description message returned to the client app
+  code: number,       // unique error code
+  ext?: Array<string>  // optional extended details
+}
+
+type ModSignAuthEntry = (
+  authEntry: string,
+  opts?: {
+    networkPassphrase?: string,
+    address?: string
+  }) =>
+  Promise<{
+    signedAuthEntry: string;
+    signerAddress: string;
+  } & {
+    error?: ModError
+  }>
 
 interface WalletContextType {
   isConnected: boolean;
-  address: Hex | null;
-  walletClient: WalletClient | null;
+  address: Hex | string | null;
+  walletClient: Signer | null;
+  network: string | null;
   error: string | null;
   isConnecting: boolean;
   connectWallet: () => Promise<void>;
@@ -16,9 +46,10 @@ interface WalletContextType {
 const WalletContext = createContext<WalletContextType | undefined>(undefined);
 
 export function WalletProvider({ children }: { children: React.ReactNode }) {
-  const [isConnected, setIsConnected] = useState(false);
-  const [address, setAddress] = useState<Hex | null>(null);
-  const [walletClient, setWalletClient] = useState<WalletClient | null>(null);
+  const [isFreighterConnected, setIsFreighterConnected] = useState(false);
+  const [walletAddress, setWalletAddress] = useState<string | null>(null);
+  const [walletClient, setWalletClient] = useState<Signer | null>(null);
+  const [walletNetwork, setWalletNetwork] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isConnecting, setIsConnecting] = useState(false);
 
@@ -28,23 +59,28 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const checkConnection = async () => {
-    if (typeof window.ethereum !== 'undefined') {
+    const isAppAllowed = await isAllowed();
+    if (isAppAllowed.isAllowed) {
       try {
-        const accounts = await window.ethereum.request({ 
-          method: 'eth_accounts' 
-        }) as string[];
-        
-        if (accounts.length > 0) {
-          const client = createWalletClient({
-            account: accounts[0] as Hex,
-            chain: baseSepolia,
-            transport: custom(window.ethereum)
-          });
-          
-          setWalletClient(client);
-          setAddress(accounts[0] as Hex);
-          setIsConnected(true);
+        const addressObj = await getAddress();
+        if (addressObj.error) {
+          throw new Error(addressObj.error)
         }
+
+        const networkObj = await getNetwork();
+        if (networkObj.error) {
+          throw new Error(addressObj.error);
+        }
+
+        setWalletAddress(addressObj.address);
+        setWalletNetwork(networkObj.network);
+        setWalletClient({
+          address: addressObj.address,
+          signTransaction,
+          // @ts-ignore
+          signAuthEntry: signAuthEntry as ModSignAuthEntry,
+        })
+        setIsFreighterConnected(true);
       } catch (err) {
         console.error('Failed to check wallet connection:', err);
       }
@@ -56,65 +92,42 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
     setIsConnecting(true);
 
     try {
-      if (typeof window.ethereum === 'undefined') {
-        throw new Error('Please install MetaMask or another Ethereum wallet');
+      const isAppConnected = await isConnected()
+      if (!isAppConnected.isConnected) {
+        throw new Error('Please install the Freighter wallet');
       }
 
-      // Request account access
-      const accounts = await window.ethereum.request({ 
-        method: 'eth_requestAccounts' 
-      }) as string[];
-      
-      if (accounts.length === 0) {
-        throw new Error('No accounts found');
+      // Request account permission
+      const isAppAllowed = await setAllowed();
+      if (!isAppAllowed.isAllowed || isAppAllowed.error) {
+        throw new Error(isAppAllowed.error || 'Error allowing app');
       }
 
-      // Check if on correct network (Base Sepolia)
-      const chainId = await window.ethereum.request({ 
-        method: 'eth_chainId' 
-      }) as string;
-      
-      const baseSepoliaChainIdHex = '0x14a34'; // 84532 in hex
-      
-      if (chainId !== baseSepoliaChainIdHex) {
-        try {
-          await window.ethereum.request({
-            method: 'wallet_switchEthereumChain',
-            params: [{ chainId: baseSepoliaChainIdHex }],
-          });
-        } catch (switchError: any) {
-          // This error code indicates that the chain has not been added to browser wallet
-          if (switchError.code === 4902) {
-            await window.ethereum.request({
-              method: 'wallet_addEthereumChain',
-              params: [{
-                chainId: baseSepoliaChainIdHex,
-                chainName: 'Base Sepolia',
-                nativeCurrency: {
-                  name: 'Ethereum',
-                  symbol: 'ETH',
-                  decimals: 18,
-                },
-                rpcUrls: ['https://sepolia.base.org'],
-                blockExplorerUrls: ['https://sepolia.basescan.org'],
-              }],
-            });
-          } else {
-            throw switchError;
-          }
-        }
+      // Check if on correct network (Stellar testnet)
+      const networkObj = await getNetwork();
+      if (networkObj.error) {
+        throw new Error(networkObj.error)
       }
 
-      // Create viem wallet client
-      const client = createWalletClient({
-        account: accounts[0] as Hex,
-        chain: baseSepolia,
-        transport: custom(window.ethereum)
-      });
+      const testnetNetworkPassphrase = 'Test SDF Network ; September 2015';
+      if (networkObj.networkPassphrase !== testnetNetworkPassphrase) {
+        throw new Error('Please connect freighter to testnet');
+      }
 
-      setWalletClient(client);
-      setAddress(accounts[0] as Hex);
-      setIsConnected(true);
+      // Request the user's address
+      const addressObj = await getAddress();
+      if (addressObj.error) {
+        throw new Error(addressObj.error);
+      }
+
+      setWalletAddress(addressObj.address);
+      setWalletNetwork(networkObj.network);
+      setWalletClient({
+        address: addressObj.address,
+        signTransaction,
+        signAuthEntry: mySignAuthEntry,
+      })
+      setIsFreighterConnected(true);
     } catch (err: any) {
       setError(err.message || 'Failed to connect wallet');
       console.error('Wallet connection error:', err);
@@ -124,51 +137,54 @@ export function WalletProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const disconnectWallet = useCallback(() => {
-    setWalletClient(null);
-    setAddress(null);
-    setIsConnected(false);
+    setWalletAddress(null);
+    setWalletClient(null)
+    setIsFreighterConnected(false);
     setError(null);
   }, []);
 
   // Listen for account changes
   useEffect(() => {
-    if (typeof window.ethereum !== 'undefined') {
-      const handleAccountsChanged = async (accounts: string[]) => {
-        if (accounts.length === 0) {
-          disconnectWallet();
-        } else if (accounts[0] !== address) {
-          // Re-connect with new account
-          const client = createWalletClient({
-            account: accounts[0] as Hex,
-            chain: baseSepolia,
-            transport: custom(window.ethereum)
-          });
-          
-          setWalletClient(client);
-          setAddress(accounts[0] as Hex);
-          setIsConnected(true);
-        }
-      };
-
-      const handleChainChanged = () => {
-        
-        window.location.reload();
-      };
-
-      window.ethereum.on('accountsChanged', handleAccountsChanged);
-      window.ethereum.on('chainChanged', handleChainChanged);
-
-      return () => {
-        window.ethereum.removeListener('accountsChanged', handleAccountsChanged);
-        window.ethereum.removeListener('chainChanged', handleChainChanged);
-      };
+    const handleAddressChanged = (address: string) => {
+      if (address !== walletAddress) {
+        setWalletAddress(address);
+        setWalletClient({
+          address,
+          signTransaction,
+          // @ts-ignore
+          signAuthEntry: signAuthEntry as ModSignAuthEntry,
+        })
+      }
     }
-  }, [address, disconnectWallet]);
+
+    const handleNetworkChanged = (network: string, networkPassphrase: string) => {
+      const testnetNetworkPassphrase = 'Test SDF Network ; September 2015';
+      if (walletNetwork !== network) {
+        if (networkPassphrase === testnetNetworkPassphrase) {
+          setWalletNetwork(network);
+        } else {
+          setWalletNetwork(null)
+          setError('Please conect freighter to testnet')
+        }
+      }
+    };
+
+    const Watcher = new WatchWalletChanges(3000);
+    Watcher.watch((watcherResults) => {
+      handleAddressChanged(watcherResults.address);
+      handleNetworkChanged(watcherResults.network, watcherResults.networkPassphrase);
+    })
+
+    return () => {
+      Watcher.stop()
+    };
+  }, [walletAddress, disconnectWallet]);
 
   const value: WalletContextType = {
-    isConnected,
-    address,
+    isConnected: isFreighterConnected,
+    address: walletAddress,
     walletClient,
+    network: walletNetwork,
     error,
     isConnecting,
     connectWallet,
@@ -188,4 +204,4 @@ export function useWallet() {
     throw new Error('useWallet must be used within a WalletProvider');
   }
   return context;
-} 
+}
